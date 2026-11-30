@@ -7,7 +7,7 @@ namespace VaultFinance.Api.Security;
 
 public sealed record FinancialRequestContext(FinancialOwner Owner, string IdempotencyKey);
 
-// This convention prepares future routes; it maps no financial endpoint.
+// Shared boundary for all financial routes; SQL remains the authority for financial rules.
 public static class FinancialHttpPreparation
 {
     public const string WritePolicy = "financial-write";
@@ -20,8 +20,9 @@ public static class FinancialHttpPreparation
         services.AddRateLimiter(options =>
         {
             options.GlobalLimiter = PartitionedRateLimiter.CreateChained(
-                PartitionedRateLimiter.Create<HttpContext, string>(context => Window(context, byOwner: false, permits: 60)),
-                PartitionedRateLimiter.Create<HttpContext, string>(context => Window(context, byOwner: true, permits: 30)));
+                // Reject an exhausted owner before charging the coarse shared-IP safety budget.
+                PartitionedRateLimiter.Create<HttpContext, string>(context => Window(context, byOwner: true, permits: 30)),
+                PartitionedRateLimiter.Create<HttpContext, string>(context => Window(context, byOwner: false, permits: 60)));
             options.AddPolicy(WritePolicy, context => RateLimitPartition.GetConcurrencyLimiter(
                 OwnerKey(context), _ => new ConcurrencyLimiterOptions { PermitLimit = 2, QueueLimit = 0 }));
         });
@@ -37,12 +38,29 @@ public static class FinancialHttpPreparation
                     return Results.Problem(statusCode: 401, title: "Authentication is required.");
                 if (!http.Request.Path.StartsWithSegments("/api") || !HttpMethods.IsPost(http.Request.Method))
                     return Results.Problem(statusCode: 500, title: "Invalid financial route configuration.");
+                if (http.Request.Query.Count != 0) return InvalidQuery();
                 if (!http.Request.Headers.TryGetValue("Idempotency-Key", out var values) || values.Count != 1 || !ValidKey(values[0]))
                     return Results.Problem(statusCode: 400, title: "A valid Idempotency-Key header is required.",
                         extensions: new Dictionary<string, object?> { ["code"] = "invalid_idempotency_key" });
                 http.Items[ContextKey] = new FinancialRequestContext(owner!, values[0]!);
                 return await next(context);
             });
+
+    public static RouteHandlerBuilder RequireFinancialRead(this RouteHandlerBuilder endpoint) =>
+        endpoint.RequireAuthorization().AddEndpointFilter(async (context, next) =>
+        {
+            if (!TryOwner(context.HttpContext.User, out _))
+                return Results.Problem(statusCode: 401, title: "Authentication is required.");
+            if (context.HttpContext.Request.Query.Count != 0) return InvalidQuery();
+            return await next(context);
+        });
+
+    public static FinancialOwner GetFinancialOwner(this HttpContext context) =>
+        TryOwner(context.User, out var owner) ? owner! : throw new InvalidOperationException("A verified financial owner is required.");
+
+    private static IResult InvalidQuery() => Results.Problem(statusCode: 400,
+        title: "Financial routes do not accept query parameters.",
+        extensions: new Dictionary<string, object?> { ["code"] = "financial.invalid_input" });
 
     public static FinancialRequestContext GetFinancialRequestContext(this HttpContext context) =>
         context.Items.TryGetValue(ContextKey, out var value) && value is FinancialRequestContext financial

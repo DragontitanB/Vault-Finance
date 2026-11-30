@@ -4,10 +4,11 @@ namespace VaultFinance.Api.Contracts.Finance;
 
 public static class FinancialHttpErrors
 {
-    public static IResult From(FinancialFailure failure, IReadOnlyDictionary<string, string[]>? errors = null)
+    public static IResult From(FinancialFailure failure, IReadOnlyDictionary<string, string[]>? errors = null, bool write = true)
     {
         if (failure == FinancialFailure.InvalidInput && errors is not null)
-            return Results.ValidationProblem(errors.ToDictionary(x => x.Key, x => x.Value));
+            return Results.ValidationProblem(errors.ToDictionary(x => x.Key, x => x.Value),
+                extensions: new Dictionary<string, object?> { ["code"] = "financial.invalid_input" });
         var (status, code) = failure switch
         {
             FinancialFailure.InvalidInput => (400, "financial.invalid_input"),
@@ -30,6 +31,6 @@ public static class FinancialHttpErrors
             _ => throw new ArgumentOutOfRangeException(nameof(failure))
         };
         return Results.Problem(statusCode: status, title: status >= 500 ? "The financial request could not be completed reliably." : "The financial request was rejected.",
-            extensions: new Dictionary<string, object?> { ["code"] = code, ["retrySameKey"] = status == 503 });
+            extensions: new Dictionary<string, object?> { ["code"] = code, ["retrySameKey"] = write && status == 503 });
     }
 }

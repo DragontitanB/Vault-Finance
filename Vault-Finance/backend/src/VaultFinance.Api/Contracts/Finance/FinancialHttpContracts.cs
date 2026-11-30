@@ -18,6 +18,7 @@ public sealed record OpeningCorrectionHttpRequest
 {
     public required OpeningAmount Amount { get; init; }
     public required string Currency { get; init; }
+    [JsonNumberHandling(JsonNumberHandling.Strict)]
     public required int ExpectedRevision { get; init; }
     public required string Reason { get; init; }
 }

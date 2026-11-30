@@ -18,7 +18,8 @@ using VaultFinance.IntegrationTests.Persistence;
 namespace VaultFinance.IntegrationTests.Authentication;
 
 // Committed synthetic users, independent EF connections per request. No shared ambient transaction.
-internal sealed class IndependentAuthenticationApiFactory(string connectionString, string? databaseUser = null) : WebApplicationFactory<Program>
+internal sealed class IndependentAuthenticationApiFactory(string connectionString, string? databaseUser = null,
+    Action<IServiceCollection>? configureServices = null) : WebApplicationFactory<Program>
 {
     public SafeFailureDiagnostics FailureDiagnostics { get; } = new();
     public int RestrictedConnections => interceptor?.Connections ?? 0;
@@ -40,6 +41,7 @@ internal sealed class IndependentAuthenticationApiFactory(string connectionStrin
                 if (interceptor is not null) options.AddInterceptors(interceptor);
             });
             services.AddSingleton<IStartupFilter, TestAddressFilter>();
+            configureServices?.Invoke(services);
         });
     }
     private sealed class ImpersonationInterceptor : DbConnectionInterceptor

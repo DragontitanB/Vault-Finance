@@ -1,0 +1,121 @@
+# HTTPS only. Development still has InitialPersistence; financial requests require
+# a separately approved financial deployment. This file never migrates a database.
+# VS HTTP environment variables below must stay outside Git/history/logs.
+# A Postman client can use the same requests and its own protected cookie jar.
+@baseUrl = https://localhost:7143
+@email = {{$processEnv VAULT_FINANCE_DEMO_EMAIL}}
+@password = {{$processEnv VAULT_FINANCE_DEMO_PASSWORD}}
+@csrf = {{$processEnv VAULT_FINANCE_CSRF_TOKEN}}
+@csrfCookie = {{$processEnv VAULT_FINANCE_CSRF_COOKIE}}
+@authCookie = {{$processEnv VAULT_FINANCE_AUTH_COOKIE}}
+@sourceId = {{$processEnv VAULT_FINANCE_SOURCE_ACCOUNT_ID}}
+@destinationId = {{$processEnv VAULT_FINANCE_DESTINATION_ACCOUNT_ID}}
+@originalOperationId = {{$processEnv VAULT_FINANCE_ORIGINAL_OPERATION_ID}}
+@expectedRevision = {{$processEnv VAULT_FINANCE_EXPECTED_REVISION}}
+# One key per new intent. Keep it unchanged for retries; use fresh keys for distinct requests.
+@intentKey = {{$processEnv VAULT_FINANCE_IDEMPOTENCY_KEY}}
+
+### Public liveness, no SQL required.
+GET {{baseUrl}}/health
+
+### CSRF bootstrap. Capture token + antiforgery cookie in local protected variables.
+# Before login, omit authCookie if none exists. Repeat WITH auth cookie after login.
+GET {{baseUrl}}/api/v1/auth/csrf
+Cookie: __Host-VaultFinance={{authCookie}}; __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+### Register a synthetic user only when needed; refresh anonymous CSRF first.
+POST {{baseUrl}}/api/v1/auth/register
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrf}}
+Cookie: __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+{"email":"{{email}}","password":"{{password}}"}
+
+### Login; capture authentication cookie, then refresh CSRF/token pair above.
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrf}}
+Cookie: __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+{"email":"{{email}}","password":"{{password}}"}
+
+### Create two owned DOP accounts using this request twice with different names.
+# Capture their response IDs as sourceId and destinationId in local variables.
+POST {{baseUrl}}/api/v1/accounts
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrf}}
+Cookie: __Host-VaultFinance={{authCookie}}; __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+{"name":"Synthetic financial API account","currency":"DOP"}
+
+### Initialize source opening; initialize destination with zero separately.
+POST {{baseUrl}}/api/v1/accounts/{{sourceId}}/opening
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrf}}
+Idempotency-Key: {{intentKey}}
+Cookie: __Host-VaultFinance={{authCookie}}; __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+{"amount":"100.00","currency":"DOP","reason":"Synthetic opening"}
+
+### Destination initialization: use a NEW intent key for this distinct opening.
+POST {{baseUrl}}/api/v1/accounts/{{destinationId}}/opening
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrf}}
+Idempotency-Key: {{intentKey}}
+Cookie: __Host-VaultFinance={{authCookie}}; __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+{"amount":"0.00","currency":"DOP","reason":"Synthetic zero opening"}
+
+### Derived balance. No key or CSRF header required.
+GET {{baseUrl}}/api/v1/accounts/{{sourceId}}/balance
+Cookie: __Host-VaultFinance={{authCookie}}
+
+### Income: save operationId if selecting this operation for reversal.
+POST {{baseUrl}}/api/v1/accounts/{{sourceId}}/income
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrf}}
+Idempotency-Key: {{intentKey}}
+Cookie: __Host-VaultFinance={{authCookie}}; __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+{"amount":"25.50","currency":"DOP","reason":"Synthetic income"}
+
+### Expense.
+POST {{baseUrl}}/api/v1/accounts/{{sourceId}}/expense
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrf}}
+Idempotency-Key: {{intentKey}}
+Cookie: __Host-VaultFinance={{authCookie}}; __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+{"amount":"10.00","currency":"DOP","reason":"Synthetic expense"}
+
+### Transfer: one canonical operation, same owner/currency, both initialized.
+POST {{baseUrl}}/api/v1/transfers
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrf}}
+Idempotency-Key: {{intentKey}}
+Cookie: __Host-VaultFinance={{authCookie}}; __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+{"sourceAccountId":"{{sourceId}}","destinationAccountId":"{{destinationId}}","amount":"25.50","currency":"DOP","reason":"Synthetic allocation"}
+
+### Full inverse of selected Income/Expense/Transfer: no amount/accounts in body.
+POST {{baseUrl}}/api/v1/operations/{{originalOperationId}}/reversal
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrf}}
+Idempotency-Key: {{intentKey}}
+Cookie: __Host-VaultFinance={{authCookie}}; __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+{"reason":"Synthetic activity was recorded by mistake"}
+
+### Correction: use the revision from the previous opening/correction receipt.
+POST {{baseUrl}}/api/v1/accounts/{{sourceId}}/opening/corrections
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrf}}
+Idempotency-Key: {{intentKey}}
+Cookie: __Host-VaultFinance={{authCookie}}; __Host-VaultFinance.Antiforgery={{csrfCookie}}
+
+{"amount":"80.00","currency":"DOP","expectedRevision":{{expectedRevision}},"reason":"Synthetic opening correction"}
+
+### Logout. Refresh CSRF bootstrap before a later login/registration.
+POST {{baseUrl}}/api/v1/auth/logout
+X-CSRF-TOKEN: {{csrf}}
+Cookie: __Host-VaultFinance={{authCookie}}; __Host-VaultFinance.Antiforgery={{csrfCookie}}

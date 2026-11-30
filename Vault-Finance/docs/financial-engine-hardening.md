@@ -1,5 +1,7 @@
 # Financial Engine Hardening
 
+Historical hardening increment: the subsequent [financial REST API](financial-api.md) now maps and tests the seven routes using these contracts. References here to future/absent financial endpoints describe the completed pre-API preparation, not current implementation status. Production gates remain open.
+
 Date: 2026-11-30. Scope: close prerequisites for implementing financial HTTP endpoints, without mapping those endpoints. This is simulated personal finance. Production is not approved.
 
 ## Scope and readiness

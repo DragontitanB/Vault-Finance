@@ -1,0 +1,1458 @@
+{
+  "info": {
+    "name": "Vault Finance - Development promotion manual validation",
+    "description": "PREPARATION ONLY. No database promotion or HTTP demonstration has been executed. Read docs/development-database-promotion.md. Select the clean local environment; leave developmentPromotionApproved=false until a separate authorized promotion/postflight/manual-session decision. Use the Postman Desktop cookie jar and keep certificate verification enabled. One sequential runner iteration, no parallelism or retries. Store synthetic password locally only; never sync/export populated secrets. Restart Health only for a genuinely new intent/session, never unknown-result recovery.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "protocolProfileBehavior": {
+    "followRedirects": false,
+    "disableCookies": false
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "(function () {",
+          "  function refuse(message) {",
+          "    pm.environment.set('sessionHalted', 'true');",
+          "    pm.execution.setNextRequest(null);",
+          "    pm.execution.skipRequest();",
+          "    throw new Error(message);",
+          "  }",
+          "  if (pm.environment.get('baseUrl') !== 'https://localhost:7143')",
+          "    refuse('Select the reviewed localhost HTTPS environment. No request sent.');",
+          "  if (!pm.variables.replaceIn(pm.request.url.toString()).startsWith('https://localhost:7143/'))",
+          "    refuse('Resolved request origin is not the reviewed localhost HTTPS host. No request sent.');",
+          "  if (pm.info.requestName === '00 - Health and new demo session') return;",
+          "  if (pm.environment.get('developmentPromotionApproved') !== 'true')",
+          "    refuse('Separate database promotion/manual-session approval is required. No request sent.');",
+          "  if (pm.environment.get('sessionHalted') === 'true')",
+          "    refuse('Session halted. Resolve the previous result using its SAME key before restarting.');",
+          "  if (pm.request.method === 'POST') {",
+          "    const token = pm.environment.get('csrfToken');",
+          "    if (!token) refuse('Fetch the appropriate cookie-bound CSRF token first.');",
+          "    pm.request.headers.upsert({key:'X-CSRF-TOKEN', value:token});",
+          "  }",
+          "  if (pm.info.requestName.startsWith('02 -') || pm.info.requestName.startsWith('03 -')) {",
+          "    const password = pm.environment.get('demoPassword');",
+          "    if (typeof password !== 'string' || password.length < 15 || password.length > 128 || new Set(password).size < 4)",
+          "      refuse('Enter a synthetic 15-128 character password locally; never export or share it.');",
+          "    const email = pm.environment.get('demoEmail');",
+          "    if (typeof email !== 'string' || !email.endsWith('@example.invalid'))",
+          "      refuse('Start a fresh synthetic demo session; real user email is not allowed here.');",
+          "    // Serialize credentials rather than interpolate raw strings (quotes/backslashes must remain valid JSON).",
+          "    pm.request.body.update(JSON.stringify({email:email,password:password}));",
+          "  }",
+          "})();"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 - Health and new demo session",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const keys = [\"openingMainKey\", \"openingSavingsKey\", \"incomeKey\", \"expenseKey\", \"transferKey\", \"insufficientExpenseKey\", \"reversalKey\", \"correctionKey\"];",
+              "",
+              "if (pm.environment.get('sessionHalted') === 'true' && keys.some(k => pm.environment.get(k))) {",
+              "  pm.execution.setNextRequest(null); pm.execution.skipRequest();",
+              "  throw new Error('Resolve halted financial intents with their existing keys before starting a new session.');",
+              "}",
+              "keys.forEach(k => { pm.environment.unset(k); pm.environment.unset(k + 'Payload'); });",
+              "const state = [\"mainAccountId\", \"savingsAccountId\", \"ownerId\", \"incomeOperationId\", \"expenseOperationId\", \"transferOperationId\", \"reversalOperationId\", \"openingRevision\", \"savingsOpeningRevision\", \"transferReceipt\", \"csrfToken\", \"demoEmail\"];",
+              "",
+              "state.forEach(k => pm.environment.unset(k));",
+              "pm.environment.set('sessionHalted', 'false');",
+              "pm.environment.set('demoEmail', 'vf-demo-' + pm.variables.replaceIn('{{$guid}}') + '@example.invalid');",
+              "// Reset is for a NEW, deliberately authorized demo, never unknown-result recovery."
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.status).to.eql('ok');",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/health",
+        "description": "Starts a NEW demo and clears stored keys/IDs. Never restart this step to recover an uncertain prior write. No SQL liveness dependency."
+      },
+      "response": []
+    },
+    {
+      "name": "01 - Anonymous CSRF bootstrap",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(typeof body.token).to.eql('string'); pm.expect(body.token.length > 0).to.eql(true); pm.environment.set('csrfToken',body.token);",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/csrf",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "02 - Register synthetic user",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(201);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.email).to.eql(pm.environment.get('demoEmail')); pm.environment.set('ownerId',body.id);",
+              "  pm.test('Expected HTTP 201 and exact response contract', function () { pm.expect(pm.response.code).to.eql(201); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/register",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{demoEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "03 - Login with Identity cookie",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.id).to.eql(pm.environment.get('ownerId')); pm.environment.unset('csrfToken');",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "description": "Postman cookie jar stores the Secure HttpOnly authentication cookie. Do not copy it to headers/environment. Refresh CSRF after login.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{demoEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "04 - Refresh authenticated CSRF",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(typeof body.token).to.eql('string'); pm.expect(body.token.length > 0).to.eql(true); pm.environment.set('csrfToken',body.token);",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/csrf",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "05 - Authenticated user",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.id).to.eql(pm.environment.get('ownerId')); pm.expect(Object.keys(body).sort()).to.eql(['email','id']);",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/me",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "06 - Create main DOP account",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(201);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.currency).to.eql('DOP'); pm.environment.set('mainAccountId',body.id);",
+              "  pm.test('Expected HTTP 201 and exact response contract', function () { pm.expect(pm.response.code).to.eql(201); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Synthetic demo main\",\n  \"currency\": \"DOP\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "07 - Create savings DOP account",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(201);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.currency).to.eql('DOP'); pm.environment.set('savingsAccountId',body.id);",
+              "  pm.test('Expected HTTP 201 and exact response contract', function () { pm.expect(pm.response.code).to.eql(201); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Synthetic demo savings\",\n  \"currency\": \"DOP\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "08 - Main opening 10000.00",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Fresh key for this new intent; subsequent Send/recovery retains key AND exact body.",
+              "if (!pm.environment.get('openingMainKey')) {",
+              "  pm.environment.set('openingMainKey', pm.variables.replaceIn('{{$guid}}'));",
+              "  pm.environment.set('openingMainKeyPayload', pm.variables.replaceIn(pm.request.body.raw));",
+              "}",
+              "if (!pm.environment.get('openingMainKeyPayload')) {",
+              "  pm.execution.setNextRequest(null); pm.execution.skipRequest();",
+              "  throw new Error('Stored key has no original payload. Stop instead of guessing intent.');",
+              "}",
+              "pm.request.headers.upsert({key:'Idempotency-Key',value:pm.environment.get('openingMainKey')});",
+              "pm.request.body.update(pm.environment.get('openingMainKeyPayload'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.openingAmount).to.eql('10000.00'); pm.expect(body.revision).to.eql(1); pm.environment.set('openingRevision',body.revision);",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{openingMainKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{mainAccountId}}/opening",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": \"10000.00\",\n  \"currency\": \"DOP\",\n  \"reason\": \"Synthetic demo initial position\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "09 - Savings zero opening",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Fresh key for this new intent; subsequent Send/recovery retains key AND exact body.",
+              "if (!pm.environment.get('openingSavingsKey')) {",
+              "  pm.environment.set('openingSavingsKey', pm.variables.replaceIn('{{$guid}}'));",
+              "  pm.environment.set('openingSavingsKeyPayload', pm.variables.replaceIn(pm.request.body.raw));",
+              "}",
+              "if (!pm.environment.get('openingSavingsKeyPayload')) {",
+              "  pm.execution.setNextRequest(null); pm.execution.skipRequest();",
+              "  throw new Error('Stored key has no original payload. Stop instead of guessing intent.');",
+              "}",
+              "pm.request.headers.upsert({key:'Idempotency-Key',value:pm.environment.get('openingSavingsKey')});",
+              "pm.request.body.update(pm.environment.get('openingSavingsKeyPayload'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.openingAmount).to.eql('0.00'); pm.expect(body.operationId).to.eql(null); pm.environment.set('savingsOpeningRevision',body.revision);",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{openingSavingsKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{savingsAccountId}}/opening",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": \"0.00\",\n  \"currency\": \"DOP\",\n  \"reason\": \"Synthetic demo zero initialization\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "10 - Income 5000.00",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Fresh key for this new intent; subsequent Send/recovery retains key AND exact body.",
+              "if (!pm.environment.get('incomeKey')) {",
+              "  pm.environment.set('incomeKey', pm.variables.replaceIn('{{$guid}}'));",
+              "  pm.environment.set('incomeKeyPayload', pm.variables.replaceIn(pm.request.body.raw));",
+              "}",
+              "if (!pm.environment.get('incomeKeyPayload')) {",
+              "  pm.execution.setNextRequest(null); pm.execution.skipRequest();",
+              "  throw new Error('Stored key has no original payload. Stop instead of guessing intent.');",
+              "}",
+              "pm.request.headers.upsert({key:'Idempotency-Key',value:pm.environment.get('incomeKey')});",
+              "pm.request.body.update(pm.environment.get('incomeKeyPayload'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.amount).to.eql('5000.00'); pm.expect(body.kind).to.eql(2); pm.environment.set('incomeOperationId',body.operationId);",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{incomeKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{mainAccountId}}/income",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": \"5000.00\",\n  \"currency\": \"DOP\",\n  \"reason\": \"Synthetic demo income\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "11 - Expense 2500.00",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Fresh key for this new intent; subsequent Send/recovery retains key AND exact body.",
+              "if (!pm.environment.get('expenseKey')) {",
+              "  pm.environment.set('expenseKey', pm.variables.replaceIn('{{$guid}}'));",
+              "  pm.environment.set('expenseKeyPayload', pm.variables.replaceIn(pm.request.body.raw));",
+              "}",
+              "if (!pm.environment.get('expenseKeyPayload')) {",
+              "  pm.execution.setNextRequest(null); pm.execution.skipRequest();",
+              "  throw new Error('Stored key has no original payload. Stop instead of guessing intent.');",
+              "}",
+              "pm.request.headers.upsert({key:'Idempotency-Key',value:pm.environment.get('expenseKey')});",
+              "pm.request.body.update(pm.environment.get('expenseKeyPayload'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.amount).to.eql('2500.00'); pm.expect(body.kind).to.eql(3); pm.environment.set('expenseOperationId',body.operationId);",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{expenseKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{mainAccountId}}/expense",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": \"2500.00\",\n  \"currency\": \"DOP\",\n  \"reason\": \"Synthetic demo expense\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "12 - Transfer 3000.00 to savings",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Fresh key for this new intent; subsequent Send/recovery retains key AND exact body.",
+              "if (!pm.environment.get('transferKey')) {",
+              "  pm.environment.set('transferKey', pm.variables.replaceIn('{{$guid}}'));",
+              "  pm.environment.set('transferKeyPayload', pm.variables.replaceIn(pm.request.body.raw));",
+              "}",
+              "if (!pm.environment.get('transferKeyPayload')) {",
+              "  pm.execution.setNextRequest(null); pm.execution.skipRequest();",
+              "  throw new Error('Stored key has no original payload. Stop instead of guessing intent.');",
+              "}",
+              "pm.request.headers.upsert({key:'Idempotency-Key',value:pm.environment.get('transferKey')});",
+              "pm.request.body.update(pm.environment.get('transferKeyPayload'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.amount).to.eql('3000.00'); pm.expect(body.kind).to.eql(4); pm.environment.set('transferOperationId',body.operationId); pm.environment.set('transferReceipt',JSON.stringify(body));",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{transferKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/transfers",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"sourceAccountId\": \"{{mainAccountId}}\",\n  \"destinationAccountId\": \"{{savingsAccountId}}\",\n  \"amount\": \"3000.00\",\n  \"currency\": \"DOP\",\n  \"reason\": \"Synthetic demo savings allocation\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "13 - Main balance 9500.00",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.isInitialized).to.eql(true); pm.expect(body.currency).to.eql('DOP'); pm.expect(typeof body.amount).to.eql('string'); pm.expect(body.amount).to.eql('9500.00');",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{mainAccountId}}/balance",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "14 - Savings balance 3000.00",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.isInitialized).to.eql(true); pm.expect(body.currency).to.eql('DOP'); pm.expect(typeof body.amount).to.eql('string'); pm.expect(body.amount).to.eql('3000.00');",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{savingsAccountId}}/balance",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "15 - Replay identical transfer",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.environment.get('transferKey') || !pm.environment.get('transferKeyPayload')) {",
+              "  pm.execution.setNextRequest(null); pm.execution.skipRequest();",
+              "  throw new Error('No original transfer intent; replay cannot generate a new key.');",
+              "}",
+              "pm.request.headers.upsert({key:'Idempotency-Key',value:pm.environment.get('transferKey')});",
+              "pm.request.body.update(pm.environment.get('transferKeyPayload'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body).to.eql(JSON.parse(pm.environment.get('transferReceipt')));",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{transferKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/transfers",
+        "description": "Deliberate replay: SAME key and byte-identical stored request body. Must return original receipt and no duplicate effects.",
+        "body": {
+          "mode": "raw",
+          "raw": "{{transferKeyPayload}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "16 - Main unchanged after replay",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.isInitialized).to.eql(true); pm.expect(body.currency).to.eql('DOP'); pm.expect(typeof body.amount).to.eql('string'); pm.expect(body.amount).to.eql('9500.00');",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{mainAccountId}}/balance",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "17 - Savings unchanged after replay",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.isInitialized).to.eql(true); pm.expect(body.currency).to.eql('DOP'); pm.expect(typeof body.amount).to.eql('string'); pm.expect(body.amount).to.eql('3000.00');",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{savingsAccountId}}/balance",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "18 - Insufficient expense 9600.00",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Fresh key for this new intent; subsequent Send/recovery retains key AND exact body.",
+              "if (!pm.environment.get('insufficientExpenseKey')) {",
+              "  pm.environment.set('insufficientExpenseKey', pm.variables.replaceIn('{{$guid}}'));",
+              "  pm.environment.set('insufficientExpenseKeyPayload', pm.variables.replaceIn(pm.request.body.raw));",
+              "}",
+              "if (!pm.environment.get('insufficientExpenseKeyPayload')) {",
+              "  pm.execution.setNextRequest(null); pm.execution.skipRequest();",
+              "  throw new Error('Stored key has no original payload. Stop instead of guessing intent.');",
+              "}",
+              "pm.request.headers.upsert({key:'Idempotency-Key',value:pm.environment.get('insufficientExpenseKey')});",
+              "pm.request.body.update(pm.environment.get('insufficientExpenseKeyPayload'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(422);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.code).to.eql('funds.insufficient');",
+              "  pm.test('Expected HTTP 422 and exact response contract', function () { pm.expect(pm.response.code).to.eql(422); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{insufficientExpenseKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{mainAccountId}}/expense",
+        "description": "Expected persisted business rejection, not a runner failure. Identical replay stays rejected; a new intent needs a new key.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": \"9600.00\",\n  \"currency\": \"DOP\",\n  \"reason\": \"Synthetic demo rejected expense\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "19 - Reverse original transfer",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Fresh key for this new intent; subsequent Send/recovery retains key AND exact body.",
+              "if (!pm.environment.get('reversalKey')) {",
+              "  pm.environment.set('reversalKey', pm.variables.replaceIn('{{$guid}}'));",
+              "  pm.environment.set('reversalKeyPayload', pm.variables.replaceIn(pm.request.body.raw));",
+              "}",
+              "if (!pm.environment.get('reversalKeyPayload')) {",
+              "  pm.execution.setNextRequest(null); pm.execution.skipRequest();",
+              "  throw new Error('Stored key has no original payload. Stop instead of guessing intent.');",
+              "}",
+              "pm.request.headers.upsert({key:'Idempotency-Key',value:pm.environment.get('reversalKey')});",
+              "pm.request.body.update(pm.environment.get('reversalKeyPayload'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.amount).to.eql('3000.00'); pm.expect(body.originalOperationId).to.eql(pm.environment.get('transferOperationId')); pm.expect(body.kind).to.eql(5); pm.environment.set('reversalOperationId',body.operationId);",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{reversalKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/operations/{{transferOperationId}}/reversal",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reason\": \"Synthetic demo full compensation\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "20 - Main after reversal 12500.00",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.isInitialized).to.eql(true); pm.expect(body.currency).to.eql('DOP'); pm.expect(typeof body.amount).to.eql('string'); pm.expect(body.amount).to.eql('12500.00');",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{mainAccountId}}/balance",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "21 - Savings after reversal zero",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.isInitialized).to.eql(true); pm.expect(body.currency).to.eql('DOP'); pm.expect(typeof body.amount).to.eql('string'); pm.expect(body.amount).to.eql('0.00');",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{savingsAccountId}}/balance",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "22 - Correct opening to 12000.00",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Fresh key for this new intent; subsequent Send/recovery retains key AND exact body.",
+              "if (!pm.environment.get('correctionKey')) {",
+              "  pm.environment.set('correctionKey', pm.variables.replaceIn('{{$guid}}'));",
+              "  pm.environment.set('correctionKeyPayload', pm.variables.replaceIn(pm.request.body.raw));",
+              "}",
+              "if (!pm.environment.get('correctionKeyPayload')) {",
+              "  pm.execution.setNextRequest(null); pm.execution.skipRequest();",
+              "  throw new Error('Stored key has no original payload. Stop instead of guessing intent.');",
+              "}",
+              "pm.request.headers.upsert({key:'Idempotency-Key',value:pm.environment.get('correctionKey')});",
+              "pm.request.body.update(pm.environment.get('correctionKeyPayload'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.previousOpeningAmount).to.eql('10000.00'); pm.expect(body.openingAmount).to.eql('12000.00'); const intent=JSON.parse(pm.environment.get('correctionKeyPayload')); pm.expect(body.previousRevision).to.eql(intent.expectedRevision); pm.expect(body.revision).to.eql(intent.expectedRevision+1); pm.environment.set('openingRevision',body.revision);",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{correctionKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{mainAccountId}}/opening/corrections",
+        "description": "Expected revision comes from the actual opening receipt, then updates from this correction receipt. The stored request payload preserves the original revision during retries.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"amount\":\"12000.00\",\"currency\":\"DOP\",\"expectedRevision\":{{openingRevision}},\"reason\":\"Synthetic demo corrected initial position\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "23 - Final main balance 14500.00",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.isInitialized).to.eql(true); pm.expect(body.currency).to.eql('DOP'); pm.expect(typeof body.amount).to.eql('string'); pm.expect(body.amount).to.eql('14500.00');",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{mainAccountId}}/balance",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "24 - Final savings balance zero",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.isInitialized).to.eql(true); pm.expect(body.currency).to.eql('DOP'); pm.expect(typeof body.amount).to.eql('string'); pm.expect(body.amount).to.eql('0.00');",
+              "  pm.test('Expected HTTP 200 and exact response contract', function () { pm.expect(pm.response.code).to.eql(200); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{savingsAccountId}}/balance",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "25 - Logout browser session",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(204);",
+              "  ",
+              "  pm.environment.unset('csrfToken');",
+              "  pm.test('Expected HTTP 204 and exact response contract', function () { pm.expect(pm.response.code).to.eql(204); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/logout",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "26 - Me rejects unauthenticated",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(401);",
+              "  const body = pm.response.json();",
+              "  ",
+              "  pm.test('Expected HTTP 401 and exact response contract', function () { pm.expect(pm.response.code).to.eql(401); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/me",
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "27 - Balance rejects unauthenticated",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  pm.expect(pm.response.code).to.eql(401);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.code).to.eql('authentication_required');",
+              "  pm.test('Expected HTTP 401 and exact response contract', function () { pm.expect(pm.response.code).to.eql(401); });",
+              "} catch (error) {",
+              "  pm.environment.set('sessionHalted','true');",
+              "  pm.execution.setNextRequest(null);",
+              "  pm.test('Manual session response contract', function () { throw error; });",
+              "  throw new Error('Unexpected response. Stop; retain original financial keys/payloads for recovery.');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json, application/problem+json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/accounts/{{mainAccountId}}/balance",
+        "description": ""
+      },
+      "response": []
+    }
+  ]
+}

@@ -8,6 +8,37 @@ namespace VaultFinance.IntegrationTests.Persistence;
 
 public sealed partial class FinancialOpeningSqlServerTests
 {
+    [SqlServerFact]
+    public async Task CancellationAfterDispatch_IsUnknownAndSameKeySafelyResolvesWithoutDuplicateEffects()
+    {
+        await using var blocker = await ConnectAsync(); await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync();
+        await using (var hold = blocker.CreateCommand())
+        {
+            hold.Transaction = transaction; hold.CommandText = "EXEC dbo.AcquireFinancialAccountLocks @owner,@account;";
+            hold.Parameters.AddWithValue("@owner", ownerId); hold.Parameters.AddWithValue("@account", account.Id); await hold.ExecuteNonQueryAsync();
+        }
+        using var cancellation = new CancellationTokenSource();
+        var posting = service.InitializeOpeningAsync(Owner(), new(account.Id, 100m, "USD", "Synthetic opening"), "cancelled-key", cancellation.Token);
+        try
+        {
+            await WaitForBlockedSessionsAsync(1); cancellation.Cancel();
+            Assert.Equal(FinancialFailure.CommitOutcomeUnknown, (await posting).Failure);
+        }
+        finally { await transaction.RollbackAsync(); }
+        Assert.Equal((0, 0, 0, 0, 0, 0), await CountsAsync());
+        Assert.NotNull((await OpenAsync(100m, "cancelled-key")).Receipt);
+        Assert.NotNull((await OpenAsync(100m, "cancelled-key")).Receipt);
+        Assert.Equal((1, 1, 1, 1, 1, 1), await CountsAsync());
+    }
+
+    [SqlServerFact]
+    public async Task CancellationBeforeDispatch_IsUnavailableWithoutReservingAnyKey()
+    {
+        using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+        var result = await service.InitializeOpeningAsync(Owner(), new(account.Id, 1m, "USD", "Synthetic opening"), "cancel-before", cancellation.Token);
+        Assert.Equal(FinancialFailure.TemporarilyUnavailable, result.Failure);
+        Assert.Equal((0, 0, 0, 0, 0, 0), await CountsAsync());
+    }
     [SqlServerTheory]
     [InlineData("identical-retry")]
     [InlineData("different-payload")]

@@ -5,10 +5,12 @@ using VaultFinance.Application.FinancialInspection;
 
 namespace VaultFinance.Infrastructure.Persistence.FinancialJournal;
 
-public sealed class SqlJournalInspectionReader(VaultFinanceDbContext context) : IJournalInspectionReader
+public sealed class SqlJournalInspectionReader : IJournalInspectionReader
 {
-    private readonly string connectionString = context.Database.GetConnectionString()
-        ?? throw new InvalidOperationException("Diagnostic persistence requires a configured connection.");
+    private readonly string connectionString;
+    public SqlJournalInspectionReader(VaultFinanceDbContext context) : this(context.Database.GetConnectionString()
+        ?? throw new InvalidOperationException("Diagnostic persistence requires a configured connection.")) { }
+    public SqlJournalInspectionReader(string connectionString) => this.connectionString = connectionString;
 
     public async Task<JournalCapture> CaptureAsync(Guid ownerId, CancellationToken cancellationToken)
     {

@@ -9,6 +9,7 @@ using VaultFinance.Infrastructure.Persistence;
 
 namespace VaultFinance.IntegrationTests.Persistence;
 
+[Collection(FinancialSqlProtocolCollection.Name)]
 public sealed class SqlServerPersistenceTests(SqlServerFixture fixture) : IClassFixture<SqlServerFixture>
 {
     [SqlServerFact]

@@ -14,6 +14,7 @@ using VaultFinance.IntegrationTests.Persistence;
 
 namespace VaultFinance.IntegrationTests.Authentication;
 
+[Collection(FinancialSqlProtocolCollection.Name)]
 public sealed class AuthenticationApiTests(SqlServerFixture fixture) : IClassFixture<SqlServerFixture>, IAsyncLifetime
 {
     private readonly string _email = $"auth-{Guid.NewGuid():N}@example.invalid";
@@ -152,7 +153,8 @@ public sealed class AuthenticationApiTests(SqlServerFixture fixture) : IClassFix
         {
             SetClientIp($"192.0.2.{attempt + 1}");
             using var failed = await LoginAsync(_email, Guid.NewGuid().ToString("N"));
-            Assert.Equal(HttpStatusCode.Unauthorized, failed.StatusCode);
+            Assert.True(failed.StatusCode == HttpStatusCode.Unauthorized,
+                $"Expected 401, got {(int)failed.StatusCode}; {_factory!.FailureDiagnostics.Describe()}");
         }
 
         SetClientIp("192.0.2.20");

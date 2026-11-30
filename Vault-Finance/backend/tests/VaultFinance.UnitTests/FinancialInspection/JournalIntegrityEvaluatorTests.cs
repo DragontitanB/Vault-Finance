@@ -7,6 +7,16 @@ namespace VaultFinance.UnitTests.FinancialInspection;
 public sealed class JournalIntegrityEvaluatorTests
 {
     [Theory]
+    [InlineData("")]
+    [InlineData("unsupported")]
+    public void UnsupportedCaptureProvenance_IsIncomplete(string mode)
+    {
+        var fixture = new InspectionFixture(); fixture.Open(fixture.A, 0m);
+        var result = new JournalIntegrityEvaluator().Evaluate(fixture.Snapshot() with { ConsistencyMode = mode });
+        Assert.Equal(InspectionStatus.Incomplete, result.Status);
+        Assert.Equal("inspection.consistency_unsupported", result.ErrorCode);
+    }
+    [Theory]
     [InlineData("uninitialized")]
     [InlineData("zero")]
     [InlineData("positive")]

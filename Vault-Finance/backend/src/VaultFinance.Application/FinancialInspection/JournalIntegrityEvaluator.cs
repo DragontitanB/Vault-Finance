@@ -10,6 +10,8 @@ public sealed partial class JournalIntegrityEvaluator
     public FinancialInspectionReport Evaluate(JournalSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.ConsistencyMode != "shared-table-locks-v1")
+            return FinancialInspectionService.Failed(InspectionStatus.Incomplete, snapshot.OwnerId, "inspection.consistency_unsupported");
         if (!snapshot.IsComplete || snapshot.OwnerId == Guid.Empty || snapshot.InspectionId == Guid.Empty || !UtcCapture(snapshot.CapturedAtUtc))
             return FinancialInspectionService.Failed(InspectionStatus.Incomplete, snapshot.OwnerId, "inspection.capture_incomplete");
         if (snapshot.Accounts.Any(x => x.UserId != snapshot.OwnerId) || snapshot.Batches.Any(x => x.UserId != snapshot.OwnerId) ||

@@ -12,6 +12,7 @@ using VaultFinance.Application.Accounts;
 using VaultFinance.Application.FinancialAccounts;
 using VaultFinance.Application.FinancialInspection;
 using VaultFinance.Infrastructure.Persistence.FinancialJournal;
+using Microsoft.Extensions.Hosting;
 
 namespace VaultFinance.Infrastructure;
 
@@ -20,7 +21,7 @@ public static class DependencyInjection
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         // Configuration is validated only when persistence is resolved, not by process liveness requests.
-        services.AddDbContext<VaultFinanceDbContext>(options =>
+        services.AddDbContext<VaultFinanceDbContext>((provider, options) =>
         {
             var connection = configuration.GetConnectionString("DefaultConnection");
 
@@ -34,6 +35,9 @@ public static class DependencyInjection
             {
                 throw new InvalidOperationException("Persistence must target the VaultFinanceDb database.");
             }
+
+            if (provider.GetService<IHostEnvironment>() is { } environment && !environment.IsDevelopment())
+                SqlConnectionSecurity.ValidateProductionTransport(connection);
 
             options.UseSqlServer(connection, sql => sql.UseCompatibilityLevel(150));
         });
@@ -94,9 +98,24 @@ public static class DependencyInjection
         services.AddScoped<IAccountStore, EfAccountStore>();
         services.AddScoped<IFinancialJournal, SqlFinancialJournal>();
         services.AddScoped<IFinancialAccountService, FinancialAccountService>();
-        services.AddScoped<IJournalInspectionReader, SqlJournalInspectionReader>();
-        services.AddScoped<IFinancialInspectionService, FinancialInspectionService>();
 
+        return services;
+    }
+
+    // Administrative hosts must opt in and supply a separate, restricted diagnostic identity.
+    public static IServiceCollection AddFinancialDiagnostics(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddScoped<IJournalInspectionReader>(provider =>
+        {
+            string connection = configuration.GetConnectionString("DiagnosticsConnection")
+                ?? throw new InvalidOperationException("ConnectionStrings:DiagnosticsConnection is required for administrative inspection.");
+            if (new SqlConnectionStringBuilder(connection).InitialCatalog != "VaultFinanceDb")
+                throw new InvalidOperationException("Diagnostic persistence must target VaultFinanceDb.");
+            if (provider.GetService<IHostEnvironment>() is { } environment && !environment.IsDevelopment())
+                SqlConnectionSecurity.ValidateProductionTransport(connection);
+            return new SqlJournalInspectionReader(connection);
+        });
+        services.AddScoped<IFinancialInspectionService, FinancialInspectionService>();
         return services;
     }
 }

@@ -2,8 +2,10 @@
 
 - Status: Accepted
 - Date: 2026-11-23
-- Scope: Accepted MVP architecture; Domain, journal storage and opening/Income/Expense/Transfer writers implemented; Reversal/correction deferred
+- Scope: Accepted MVP architecture; all six financial command writers and read-only reconciliation implemented; financial HTTP routes remain absent
 - Contract: [Financial Engine Design](../financial-engine-design.md)
+
+Implementation status, 2026-11-30: Opening, Income, Expense, Transfer, Reversal, opening correction and read-only reconciliation are implemented. Earlier increment sections below preserve historical implementation boundaries; their deferred/absent statements are historical, superseded by this status and the [hardening matrix](../financial-engine-hardening.md). The accepted architecture decisions are unchanged.
 
 ## Decision
 

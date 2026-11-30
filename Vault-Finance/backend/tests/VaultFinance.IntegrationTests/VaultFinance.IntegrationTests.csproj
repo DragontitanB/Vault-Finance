@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <None Include="..\..\scripts\sql\ApplicationRuntimePermissions.sql" Link="Sql\ApplicationRuntimePermissions.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

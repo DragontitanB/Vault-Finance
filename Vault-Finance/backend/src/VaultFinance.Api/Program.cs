@@ -13,6 +13,7 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<IAccountService, AccountService>();
 builder.Services.AddProblemDetails();
 builder.Services.AddAuthenticationRateLimits();
+builder.Services.AddFinancialHttpPreparation();
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 16_384);
 
 var app = builder.Build();
@@ -31,8 +32,8 @@ if (!app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseRouting();
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseMiddleware<CsrfProtectionMiddleware>();
 app.UseAuthorization();
 app.UseAntiforgery();

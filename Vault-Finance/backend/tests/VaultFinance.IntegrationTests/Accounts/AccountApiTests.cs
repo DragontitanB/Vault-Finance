@@ -16,6 +16,7 @@ using VaultFinance.IntegrationTests.Persistence;
 
 namespace VaultFinance.IntegrationTests.Accounts;
 
+[Collection(FinancialSqlProtocolCollection.Name)]
 public sealed class AccountApiTests(SqlServerFixture fixture) : IClassFixture<SqlServerFixture>, IAsyncLifetime
 {
     private readonly Guid _ownerA = Guid.NewGuid();

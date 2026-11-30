@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using VaultFinance.Infrastructure.Persistence;
 
 namespace VaultFinance.IntegrationTests.Authentication;
@@ -16,11 +17,13 @@ namespace VaultFinance.IntegrationTests.Authentication;
 internal sealed class AuthenticationApiFactory(SqlConnection connection, SqlTransaction transaction)
     : WebApplicationFactory<Program>
 {
+    internal SafeFailureDiagnostics FailureDiagnostics { get; } = new();
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Production");
         builder.ConfigureTestServices(services =>
         {
+            services.AddLogging(logging => logging.AddProvider(FailureDiagnostics));
             services.AddDataProtection().UseEphemeralDataProtectionProvider();
             services.RemoveAll<VaultFinanceDbContext>();
             services.RemoveAll<DbContextOptions<VaultFinanceDbContext>>();

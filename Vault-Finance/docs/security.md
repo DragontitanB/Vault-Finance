@@ -2,7 +2,7 @@
 
 ## Current implementation
 
-The API implements cookie authentication under /api/v1/auth and authenticated account management under /api/v1/accounts. Account access is owner-scoped in every query/update. Domain and the applied InitialPersistence migration remain unchanged. Balances, monetary workflows, their authorization/idempotency, and auditing are not implemented.
+The API implements cookie authentication under /api/v1/auth and authenticated account management under /api/v1/accounts. Account access is owner-scoped in every query/update. Domain and the applied InitialPersistence migration remain unchanged. Financial Application/SQL workflows, derived balances, idempotency, audit and read-only reconciliation are implemented, without financial HTTP routes. See [financial engine hardening](financial-engine-hardening.md) for current contracts and production gates.
 
 The sections below distinguish current preparation from controls still required before implementing authenticated financial endpoints.
 
@@ -24,7 +24,7 @@ Logout requires authentication and CSRF, calls SignInManager.SignOutAsync, delet
 
 ## Rate limits and temporary lockout
 
-Built-in sliding-window limits apply before authentication, CSRF validation, and request handlers: five login requests and three registration requests per minute per direct transport IP, with four segments and no queue. Rejections return ProblemDetails 429, no-store, and Retry-After when supplied by the limiter. Invalid CSRF/body attempts consume the same budget.
+Built-in sliding-window limits apply after authentication populates trusted claims and before CSRF validation and request handlers: five login requests and three registration requests per minute per direct transport IP, with four segments and no queue. Rejections return ProblemDetails 429, no-store, and Retry-After when supplied by the limiter. Invalid CSRF/body attempts consume the same budget.
 
 Identity temporarily locks an account for one minute after ten failed password attempts. The threshold is higher than one IP's one-minute budget, and the short lockout limits the impact of account-targeted denial. Failed CSRF checks never increment Identity's failure count. Tests verify lockout and recovery after expiry. Rate limits and lockout cannot eliminate distributed credential attacks or targeted account denial.
 
@@ -69,7 +69,7 @@ See [Microsoft's resource-based authorization guidance](https://learn.microsoft.
 
 Keep HTTPS for development and production. Production must provide valid certificates, host restrictions, trusted proxy configuration where needed, and an appropriate HSTS policy. Do not enable Development in production or expose detailed errors and OpenAPI publicly by accident.
 
-The pipeline is exception/status-code handling, production HSTS, HTTPS redirection, routing, rate limiting, authentication, the API CSRF guard, authorization, and framework antiforgery. /health short-circuits after HTTPS redirection/routing and never validates Identity cookies or connects to SQL. API requests also explicitly reject non-HTTPS processing if redirection cannot be configured. Auth responses use Cache-Control: no-store, and Kestrel limits request bodies to 16 KiB in the current API.
+The pipeline is exception/status-code handling, production HSTS, HTTPS redirection, routing, authentication, rate limiting, the API CSRF guard, authorization, and framework antiforgery. /health short-circuits after HTTPS redirection/routing and never validates Identity cookies or connects to SQL. API requests also explicitly reject non-HTTPS processing if redirection cannot be configured. Auth responses use Cache-Control: no-store, and Kestrel limits request bodies to 16 KiB in the current API.
 
 Future cookie and antiforgery configuration must explicitly require secure transport. Development certificates are local user assets and must never be committed.
 

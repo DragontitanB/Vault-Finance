@@ -79,7 +79,8 @@ internal sealed class InspectionFixture(string currency = "USD")
             _ => new { accountId = target, batchId = (Guid?)null } };
         Audits.Add(new(Guid.NewGuid(), Owner, id, time, $"financial.{Name(command)}.rejected", JsonSerializer.Serialize(summary, Json)));
     }
-    public JournalSnapshot Snapshot() => new(Guid.NewGuid(), Owner, Start.AddHours(1), "synthetic-fixture-v1", true,
+    // Pure fixtures simulate the capture contract; they do not claim to have acquired real SQL locks.
+    public JournalSnapshot Snapshot() => new(Guid.NewGuid(), Owner, Start.AddHours(1), "shared-table-locks-v1", true,
         [new(A, Owner, currency, 1), new(B, Owner, currency, 1)], Batches.ToArray(), Operations.ToArray(), Openings.ToArray(), Outcomes.ToArray(), Audits.ToArray(), Effects.ToArray(),
         new[] { A, B }.Select(id => new JournalReportedBalance(id, currency, Openings.Any(x => x.AccountId == id && x.Revision == 1), balances.TryGetValue(id, out var value) ? value : null, null)).ToArray());
 

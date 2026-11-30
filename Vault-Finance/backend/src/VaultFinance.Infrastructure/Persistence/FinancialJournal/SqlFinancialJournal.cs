@@ -150,14 +150,19 @@ public sealed class SqlFinancialJournal(VaultFinanceDbContext context) : IFinanc
     private async Task<TResult> ExecuteProtocolAsync<TResult>(Func<SqlConnection, SqlCommand> createCommand,
         Func<string, string, TResult> decode, Func<FinancialFailure, TResult> failed, CancellationToken cancellationToken)
     {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(TimeSpan.FromSeconds(30));
+        cancellationToken = budget.Token;
         bool commitMayBeUnknown = false;
         for (int attempt = 1; ; attempt++)
         {
+            bool dispatched = false;
             try
             {
                 await using var connection = new SqlConnection(connectionString);
                 await connection.OpenAsync(cancellationToken);
                 await using var command = createCommand(connection);
+                dispatched = true;
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                 if (!await reader.ReadAsync(cancellationToken)) { throw new InvalidOperationException("The financial writer returned no result."); }
                 return decode(reader.GetString(0), reader.GetString(1));
@@ -170,12 +175,22 @@ public sealed class SqlFinancialJournal(VaultFinanceDbContext context) : IFinanc
             {
                 return failed(FinancialFailure.JournalInconsistent);
             }
+            catch (OperationCanceledException)
+            {
+                return failed(commitMayBeUnknown || dispatched ? FinancialFailure.CommitOutcomeUnknown : FinancialFailure.TemporarilyUnavailable);
+            }
+            catch (SqlException) when (cancellationToken.IsCancellationRequested)
+            {
+                return failed(commitMayBeUnknown || dispatched ? FinancialFailure.CommitOutcomeUnknown : FinancialFailure.TemporarilyUnavailable);
+            }
             catch (SqlException exception) when (!cancellationToken.IsCancellationRequested && IsRetryable(exception))
             {
-                commitMayBeUnknown |= IsAmbiguous(exception);
+                commitMayBeUnknown |= dispatched && IsAmbiguous(exception);
                 if (attempt == MaximumAttempts)
                     return failed(commitMayBeUnknown ? FinancialFailure.CommitOutcomeUnknown : FinancialFailure.TemporarilyUnavailable);
-                await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt), cancellationToken);
+                try { await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt), cancellationToken); }
+                catch (OperationCanceledException)
+                { return failed(commitMayBeUnknown ? FinancialFailure.CommitOutcomeUnknown : FinancialFailure.TemporarilyUnavailable); }
             }
             catch (JsonException)
             {

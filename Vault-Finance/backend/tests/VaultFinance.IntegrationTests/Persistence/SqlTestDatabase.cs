@@ -113,6 +113,8 @@ public static class SqlTestDatabase
                     "The existing SQL test database lacks the project ownership marker. No migration or cleanup was attempted.");
             }
 
+            await SqlTestRunLease.AcquireAsync(connectionString);
+
             ownership.CommandText = """
                 SELECT COUNT(*) FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
                 WHERE t.is_ms_shipped = 0 AND (s.name <> N'dbo' OR t.name NOT IN (
@@ -134,7 +136,12 @@ public static class SqlTestDatabase
             }
 
             // Explicit test opt-in only. API startup never reaches this code.
-            await context.Database.MigrateAsync();
+            if (Environment.GetEnvironmentVariable("VAULTFINANCE_SQL_TESTS_MIGRATE") == "0")
+            {
+                if ((await context.Database.GetPendingMigrationsAsync()).Any())
+                    throw new InvalidOperationException("Pending SQL test migrations exist; audit mode forbids applying them.");
+            }
+            else await context.Database.MigrateAsync();
         }
         finally { InitializationGate.Release(); }
     }

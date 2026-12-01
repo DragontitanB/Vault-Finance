@@ -4,6 +4,8 @@ Date: 2026-11-30. Scope: the seven financial endpoints below, backed by the exis
 
 ## Deployment boundary
 
+Status update, 2026-12-01: the [separately authorized development promotion](development-database-promotion-execution-2026-12-01.md) has now applied all seven pending migrations to VaultFinanceDb. The original HTTP-increment observations below remain historical evidence. API startup/manual financial requests remain blocked until a restricted Windows runtime identity and its configuration/HTTPS access are approved and verified; the current administrative SQL connection must not run the API. No manual financial request has been executed.
+
 No migration, procedure, permission, Domain or financial business rule changes in this increment. `VaultFinanceDb` intentionally retains only InitialPersistence and **cannot execute these financial commands yet**. API startup never migrates. Do not retarget DefaultConnection to the test catalog or run an unreviewed database update to make examples work.
 
 End-to-end validation uses WebApplicationFactory with an explicit test-only persistence registration for the existing marked `VaultFinanceJournalTests`, committed synthetic owners and independent SQL writer connections. A future interactive financial host requires separately approved schema promotion, restricted service identity and secure configuration. The ordinary local host can still serve `/health`, authentication, account management and Development-only OpenAPI without that promotion. Missing financial procedures are deployment errors, never a fabricated successful response.

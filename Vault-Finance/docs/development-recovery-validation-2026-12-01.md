@@ -1,4 +1,6 @@
-# Development Recovery Validation - 2026-12-01
+# Development Recovery Validation — 2026-12-01
+
+Historical recovery evidence: the separately authorized [later promotion execution](development-database-promotion-execution-2026-12-01.md) succeeded on the same day. InitialPersistence-only source observations below describe the backup/recovery phase, before that promotion. The retained recovery database still has that original schema; API runtime readiness remains a separate gate.
 
 Status: **backup and real isolated recovery completed successfully**. The user authorized selecting an existing secure service-writable location without ACL changes. That resolves the earlier default-Backup-directory blocker. No development migration or financial movement was executed. Production remains unapproved.
 
